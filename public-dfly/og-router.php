@@ -54,9 +54,21 @@ $PAGES = [
   ],
 ];
 
-$page = $PAGES[$path] ?? $PAGES['/'];
-
 $html = file_get_contents(__DIR__ . '/index.html');
+
+// Lien partagé d'un dossier de galerie (/galerie/albums?path=…&i=<id client>, ou /galerie/albums/<client>?path=…) :
+// titre du dossier et sa première photo (voir services/galerie-og.php, commun avec alphox.fr/photos).
+// On teste la FIN du chemin pour fonctionner aussi en sous-répertoire (staging /dflyclaude/galerie/albums).
+if (preg_match('~/galerie/albums(?:/([^/]+))?$~', $path, $m)) {
+  require __DIR__ . '/services/galerie-og.php';
+  $og = galerie_og_dossier(isset($m[1]) ? urldecode($m[1]) : null, 'DFly Photographie & Vidéo');
+  if ($og) {
+    echo galerie_og_injecter($html, $og);
+    exit;
+  }
+}
+
+$page = $PAGES[$path] ?? $PAGES['/'];
 
 $esc_title = htmlspecialchars($page['title'], ENT_QUOTES);
 $esc_desc  = htmlspecialchars($page['description'], ENT_QUOTES);
