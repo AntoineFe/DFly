@@ -116,6 +116,7 @@ function MetaForm({ ent, path, meta, onSave, onClose, authFetch }) {
 const UPLOAD_CONCURRENCY = 3
 const WEB_SHORT   = 1440
 const THUMB_SHORT = 230
+const WEB_QUALITY = 0.93   // JPEG de la version web quand elle est réduite : ≈ qualité 10/12 d'Adobe (Bridge/Photoshop)
 
 function scaleDims(w, h, minShort) {
   if (Math.min(w, h) <= minShort) return [w, h]
@@ -178,7 +179,16 @@ async function clientResize(file) {
 
     const [ww, wh] = scaleDims(ow, oh, WEB_SHORT)
 
-    const webBlob = await bitmapToBlob(bitmap, ww, wh, 0.88)
+    // Pas de réduction nécessaire (photo déjà exportée en 1440p ou moins) : on envoie le JPEG d'origine TEL QUEL,
+    // sans le recompresser (qualité, EXIF et profil de couleur conservés à l'identique).
+    if (ww === ow && wh === oh && file.type === 'image/jpeg') {
+      bitmap.close()
+      console.log(`[upload] ${file.name} (${(file.size/1024).toFixed(0)}KB ${ow}×${oh}) | envoyé tel quel`)
+      return { webBlob: file, ratio: +(ow / oh).toFixed(4) }
+    }
+
+    // Une seule compression, à WEB_QUALITY (le serveur ne réenregistre pas la version web)
+    const webBlob = await bitmapToBlob(bitmap, ww, wh, WEB_QUALITY)
     const t2 = performance.now()
 
     bitmap.close()
@@ -503,12 +513,7 @@ function MovePanel({ ent, srcPath, srcName, type, dataFiles, onDone, onClose, au
                         padding: '6px 12px', borderBottom: '1px solid var(--line)',
                         cursor: 'pointer', background: checked ? 'var(--bg-alt)' : 'transparent' }}
                       onClick={() => toggleFile(f.name)}
-                      onMouseEnter={e => {
-                        if (f.thumbUrl) {
-                          const rect = e.currentTarget.getBoundingClientRect()
-                          setHoveredThumb({ url: f.thumbUrl, x: rect.right + 8, y: rect.top })
-                        }
-                      }}
+                      onMouseMove={e => f.thumbUrl && setHoveredThumb({ url: f.thumbUrl, x: e.clientX, y: e.clientY })}
                       onMouseLeave={() => setHoveredThumb(null)}>
                       <div style={{ width: 16, height: 16, border: '1px solid var(--line)',
                         background: checked ? 'var(--fg)' : 'transparent', flexShrink: 0,
@@ -565,7 +570,7 @@ function MovePanel({ ent, srcPath, srcName, type, dataFiles, onDone, onClose, au
 
       {/* Vignette au survol */}
       {hoveredThumb && (
-        <div style={{ position: 'fixed', top: hoveredThumb.y, left: hoveredThumb.x,
+        <div style={{ position: 'fixed', ...thumbPos(hoveredThumb),
           zIndex: 1000, pointerEvents: 'none',
           boxShadow: '0 4px 16px rgba(0,0,0,0.2)', background: 'var(--bg)' }}>
           <img src={hoveredThumb.url} alt="" style={{ width: 160, height: 'auto', display: 'block' }} />
@@ -573,6 +578,104 @@ function MovePanel({ ent, srcPath, srcName, type, dataFiles, onDone, onClose, au
       )}
     </div>
   )
+}
+
+// ── Suppression définitive de fichiers (droit « galerie » niveau D) ─────────────
+
+function DeletePanel({ ent, path, dataFiles, onDone, onClose, authFetch }) {
+  const [selected,     setSelected]     = useState([])
+  const [deleting,     setDeleting]     = useState(false)
+  const [hoveredThumb, setHoveredThumb] = useState(null) // { url, x, y }
+
+  const mediaFiles = (dataFiles || []).filter(f => f.type === 'image' || f.type === 'video')
+  const allSelected = selected.length === mediaFiles.length && mediaFiles.length > 0
+
+  function toggleFile(name) {
+    setSelected(prev => prev.includes(name) ? prev.filter(n => n !== name) : [...prev, name])
+  }
+
+  async function doDelete() {
+    const n = selected.length
+    if (!n) return
+    if (!window.confirm(`Supprimer définitivement ${n} fichier${n > 1 ? 's' : ''} ?\n\n`
+      + 'Les versions web, miniature et HD seront effacées. Cette action est irréversible.')) return
+    setDeleting(true)
+    try {
+      const r = await authFetch('galerie-delete.php', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ ent, path, files: selected }),
+      })
+      const d = await r.json()
+      if (!d.ok) alert(d.error || 'Erreur lors de la suppression')
+      onDone()
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const labelStyle = { fontFamily: 'var(--sans)', fontSize: 10, letterSpacing: '0.28em',
+    textTransform: 'uppercase', color: 'var(--fg-muted)', marginBottom: 8, display: 'block' }
+
+  return (
+    <div style={{ padding: '16px 0', position: 'relative' }}>
+      <span style={labelStyle}>Sélectionner les fichiers à supprimer définitivement</span>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <button onClick={() => setSelected(allSelected ? [] : mediaFiles.map(f => f.name))} style={moveBtnStyle}>
+          {allSelected ? 'Tout désélectionner' : `Tout sélectionner (${mediaFiles.length})`}
+        </button>
+      </div>
+      <div style={{ border: '1px solid var(--line)', maxHeight: 200, overflowY: 'auto', marginBottom: 12 }}>
+        {mediaFiles.map(f => {
+          const checked = selected.includes(f.name)
+          return (
+            <div key={f.name}
+              style={{ display: 'flex', alignItems: 'center', gap: 10,
+                padding: '6px 12px', borderBottom: '1px solid var(--line)',
+                cursor: 'pointer', background: checked ? 'var(--bg-alt)' : 'transparent' }}
+              onClick={() => toggleFile(f.name)}
+              onMouseMove={e => f.thumbUrl && setHoveredThumb({ url: f.thumbUrl, x: e.clientX, y: e.clientY })}
+              onMouseLeave={() => setHoveredThumb(null)}>
+              <div style={{ width: 16, height: 16, border: '1px solid var(--line)',
+                background: checked ? 'var(--fg)' : 'transparent', flexShrink: 0,
+                display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                {checked && <span style={{ color: 'var(--bg)', fontSize: 11 }}>✓</span>}
+              </div>
+              <span style={{ fontFamily: 'var(--sans)', fontSize: 12, color: 'var(--fg)' }}>{f.name}</span>
+            </div>
+          )
+        })}
+      </div>
+      <div style={{ display: 'flex', gap: 10 }}>
+        <button onClick={doDelete} disabled={!selected.length || deleting} style={{
+          ...moveBtnStyle, background: '#a33', color: '#fff', border: 'none',
+          opacity: selected.length ? 1 : 0.4,
+        }}>
+          {deleting ? 'Suppression…' : `Supprimer (${selected.length})`}
+        </button>
+        <button onClick={onClose} style={{ ...moveBtnStyle, color: 'var(--fg-muted)', borderColor: 'var(--line)' }}>
+          Annuler
+        </button>
+      </div>
+
+      {hoveredThumb && (
+        <div style={{ position: 'fixed', ...thumbPos(hoveredThumb),
+          zIndex: 1000, pointerEvents: 'none',
+          boxShadow: '0 4px 16px rgba(0,0,0,0.2)', background: 'var(--bg)' }}>
+          <img src={hoveredThumb.url} alt="" style={{ width: 160, height: 'auto', display: 'block' }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Position de l'aperçu au survol : juste à droite et un peu au-dessus de la souris, sans sortir de l'écran
+// (aperçu de 160 px de large ; hauteur estimée à 240 px pour une photo en portrait)
+function thumbPos({ x, y }) {
+  return {
+    left: Math.max(8, Math.min(x + 18, window.innerWidth - 176)),
+    top:  Math.max(8, Math.min(y - 40, window.innerHeight - 248)),
+  }
 }
 
 const moveBtnStyle = {
@@ -592,7 +695,10 @@ function TreeNode({ ent, dir, depth, authFetch, onRefresh, registerRefresh }) {
   const [showUpload,  setShowUpload]  = useState(false)
   const [showMkdir,   setShowMkdir]   = useState(false)
   const [showMove,    setShowMove]    = useState(false)
+  const [showDelete,  setShowDelete]  = useState(false)
   const [moveType,    setMoveType]    = useState('folder') // 'folder' | 'files'
+  const { hasAuth } = useGalerieAuth()
+  const canDelete = hasAuth('galerie', 'D')
   const [newDirName,  setNewDirName]  = useState('')
   const [meta,        setMeta]        = useState(dir?.meta || null)
 
@@ -746,8 +852,20 @@ function TreeNode({ ent, dir, depth, authFetch, onRefresh, registerRefresh }) {
                 {data.files.length} fichier{data.files.length > 1 ? 's' : ''}
               </span>
               <ActionBtn
-                onClick={() => { setMoveType('files'); setShowMove(m => !m); setShowMeta(false); setShowUpload(false); setShowMkdir(false) }}
+                onClick={() => { setMoveType('files'); setShowMove(m => !m); setShowDelete(false); setShowMeta(false); setShowUpload(false); setShowMkdir(false) }}
                 active={showMove && moveType === 'files'} title="Déplacer des fichiers">↗</ActionBtn>
+              {canDelete && (
+                <ActionBtn
+                  onClick={() => { setShowDelete(s => !s); setShowMove(false); setShowMeta(false); setShowUpload(false); setShowMkdir(false) }}
+                  active={showDelete} title="Supprimer des fichiers">🗑</ActionBtn>
+              )}
+            </div>
+          )}
+          {showDelete && data && (
+            <div style={{ paddingLeft: indent + 24, paddingBottom: 16 }}>
+              <DeletePanel ent={ent} path={path} dataFiles={data.files} authFetch={authFetch}
+                onDone={() => { setShowDelete(false); setData(null); load(); onRefresh?.() }}
+                onClose={() => setShowDelete(false)} />
             </div>
           )}
         </div>

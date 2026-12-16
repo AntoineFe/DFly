@@ -51,11 +51,13 @@ if (isset($_FILES['file_web'])) {
         if (!move_uploaded_file($_FILES['file_web']['tmp_name'], $webDest)) $ok = false;
     } else { $ok = false; }
 
-    // Vignette générée par GD depuis le 1440p (réduction modeste → bonne qualité)
+    // Vignette générée par GD depuis le 1440p (réduction modeste → bonne qualité).
+    // La version web reçue est gardée TELLE QUELLE : jamais réenregistrée (pas de 2e compression JPEG, EXIF et
+    // profil de couleur conservés — le fichier peut être l'export d'origine, envoyé sans retouche par le navigateur).
     if ($ok) {
         $mime = mime_content_type($webDest);
         $w = 0; $h = 0;
-        galerie_process_gd($webDest, $webDest, $thumbDir . '/' . $origName, $mime, 99999, 230, $w, $h);
+        galerie_make_thumb_gd($webDest, $thumbDir . '/' . $origName, $mime, 230, $w, $h);
         if ($ratio === null && $w > 0 && $h > 0) $ratio = $w / $h;
     }
 
@@ -147,7 +149,7 @@ function galerie_process_imagick($src, $dest, $thumbPath, $webShort, $thumbShort
             else            { $nh = $webShort; $nw = (int)round($iw * $webShort / $ih); }
             $im->resizeImage($nw, $nh, Imagick::FILTER_LANCZOS, 1);
         }
-        $im->setImageCompressionQuality(88);
+        $im->setImageCompressionQuality(93);   // ≈ qualité 10/12 d'Adobe (Bridge/Photoshop)
         $im->setInterlaceScheme(Imagick::INTERLACE_JPEG);
         $im->writeImage($dest);
         $w = $im->getImageWidth(); $h = $im->getImageHeight();
@@ -169,13 +171,25 @@ function galerie_process_gd($src, $dest, $thumbPath, $mime, $webShort, $thumbSho
     $img = galerie_load_gd($src, $mime);
     if (!$img) return false;
     $webImg = galerie_scale_gd($img, $webShort);
-    galerie_save_gd($webImg, $dest, $mime, 88);
+    galerie_save_gd($webImg, $dest, $mime, 93);   // ≈ qualité 10/12 d'Adobe (Bridge/Photoshop)
     $w = imagesx($webImg); $h = imagesy($webImg);
     $thumbImg = galerie_scale_gd($webImg, $thumbShort);
     galerie_save_gd($thumbImg, $thumbPath, $mime, 82);
     imagedestroy($img);
     if ($webImg !== $img) imagedestroy($webImg);
     if ($thumbImg !== $webImg) imagedestroy($thumbImg);
+    return true;
+}
+
+// Vignette seule, sans toucher à la source. $w/$h : dimensions de la source (redressée selon l'EXIF).
+function galerie_make_thumb_gd($src, $thumbPath, $mime, $thumbShort, &$w, &$h) {
+    $img = galerie_load_gd($src, $mime);
+    if (!$img) return false;
+    $w = imagesx($img); $h = imagesy($img);
+    $thumbImg = galerie_scale_gd($img, $thumbShort);
+    galerie_save_gd($thumbImg, $thumbPath, $mime, 82);
+    if ($thumbImg !== $img) imagedestroy($thumbImg);
+    imagedestroy($img);
     return true;
 }
 

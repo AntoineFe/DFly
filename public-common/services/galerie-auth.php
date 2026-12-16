@@ -110,7 +110,7 @@ function galerie_require_auth() {
         while ($p = mysqli_fetch_assoc($pRes)) {
             $decoded = json_decode($p['auths'], true) ?? [];
             foreach ($decoded as $a) {
-                $auths[$a['rsrc']] = $a['levels'];
+                $auths[$a['rsrc']] = array_values(array_unique(array_merge($auths[$a['rsrc']] ?? [], $a['levels'] ?? [])));   // cumul des profils (un profil LECTEUR ne doit pas écraser les droits ADMIN)
             }
         }
     }
